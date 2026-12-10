@@ -639,13 +639,37 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        hmr: hmrDisabled ? false : { server: httpServer },
       },
       appType: 'spa',
     });
+
+    if (hmrDisabled || vite.config.server.hmr === false) {
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const result = await vite.transformRequest('/@vite/client');
+          if (!result) {
+            next();
+            return;
+          }
+          const patched = result.code.replace(
+            /const transport = normalizeModuleRunnerTransport\([\s\S]*?\)\(\)\);/,
+            'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });',
+          );
+          res
+            .status(200)
+            .set('Content-Type', 'application/javascript')
+            .send(patched);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
