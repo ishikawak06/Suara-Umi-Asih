@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { StudioProjectWorkspace } from './components/StudioProjectWorkspace';
 import { SfxMixerWorkspace } from './components/SfxMixerWorkspace';
 import { TranscribeSrtWorkspace } from './components/TranscribeSrtWorkspace';
@@ -166,6 +167,13 @@ export default function App() {
 
       {/* Main Workspace Viewport */}
       <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-6">
+        <div className="mb-5 flex items-center justify-between gap-4 border-b border-slate-200/80 pb-3">
+          <p className="text-xs text-slate-500">
+            {NAV_ITEMS.find((item) => item.id === activeTab)?.label} · Studio Produksi Suara
+          </p>
+          <PWAInstallButton />
+        </div>
+
         {activeTab === 'tts' && (
           <TtsWorkspace
             voices={voices}
@@ -260,6 +268,7 @@ export default function App() {
           />
         )}
       </main>
+      <OfflineIndicator />
     </div>
   );
 }
