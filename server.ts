@@ -73,6 +73,113 @@ function normalizeGeminiVoiceName(name: string | undefined): GeminiVoiceName {
   return 'Kore';
 }
 
+const PRIMARY_TTS_MODEL = 'gemini-3.8-flash-tts';
+const FALLBACK_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+let primaryTtsCooldownUntil = 0;
+
+function isQuotaOrRateLimitError(raw: string): boolean {
+  return /429|RESOURCE_EXHAUSTED|quota|rate[- ]?limit|Too Many Requests/i.test(raw);
+}
+
+function parseUpstreamGeminiError(
+  err: unknown,
+  fallbackMessage: string,
+): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err || fallbackMessage);
+  if (isQuotaOrRateLimitError(raw)) {
+    return {
+      status: 429,
+      message: 'Kuota API Gemini sedang mencapai batas sementara. Silakan tunggu sebentar lalu coba lagi.',
+    };
+  }
+  try {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+      const parsed = JSON.parse(trimmed) as {
+        error?: { code?: number; message?: string };
+        message?: string;
+      };
+      const nestedMsg = parsed?.error?.message || parsed?.message;
+      const code = parsed?.error?.code;
+      if (nestedMsg) {
+        return {
+          status: code && code >= 400 && code < 600 ? code : 500,
+          message: nestedMsg,
+        };
+      }
+    }
+  } catch {
+    // Keep raw message if not JSON
+  }
+  return { status: 500, message: raw || fallbackMessage };
+}
+
+async function synthesizeSpeechSegment(params: {
+  ttsAi: GoogleGenAI;
+  speechText: string;
+  stylePrompt: string;
+  baseVoice: GeminiVoiceName;
+}): Promise<{ base64Audio: string; modelUsed: string }> {
+  const { ttsAi, speechText, stylePrompt, baseVoice } = params;
+  const usePrimary = Date.now() >= primaryTtsCooldownUntil;
+  const modelsToTry = usePrimary
+    ? [PRIMARY_TTS_MODEL, FALLBACK_TTS_MODEL]
+    : [FALLBACK_TTS_MODEL, PRIMARY_TTS_MODEL];
+
+  let lastError: unknown = null;
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    try {
+      const ttsResponse = await ttsAi.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: speechText,
+                speechMetadata: {
+                  style: stylePrompt,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: baseVoice },
+            },
+          },
+        },
+      });
+
+      const base64Audio =
+        ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+      if (!base64Audio) {
+        throw new Error('Model TTS tidak mengembalikan data audio.');
+      }
+
+      return { base64Audio, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      const errMsg = err instanceof Error ? err.message : String(err || '');
+      if (model === PRIMARY_TTS_MODEL && isQuotaOrRateLimitError(errMsg)) {
+        primaryTtsCooldownUntil = Date.now() + 10 * 60 * 1000;
+      }
+      const hasFallback = i < modelsToTry.length - 1;
+      if (!hasFallback) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError ?? new Error('Gagal menghasilkan audio TTS.');
+}
+
 function resolveAudioBufferFromPayload(body: {
   audioBase64?: string;
   mimeType?: string;
@@ -182,8 +289,8 @@ async function startServer() {
         referenceTranscript: parsed.transcript || '',
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to analyze reference voice.';
-      res.status(500).json({ error: message });
+      const mapped = parseUpstreamGeminiError(err, 'Gagal menganalisis suara referensi.');
+      res.status(mapped.status).json({ error: mapped.message });
     }
   });
 
@@ -254,37 +361,12 @@ async function startServer() {
           detectedMix,
         });
 
-        const ttsResponse = await ttsAi.models.generateContent({
-          model: 'gemini-3.8-flash-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: speechText,
-                  speechMetadata: {
-                    style: stylePrompt,
-                  },
-                },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: baseVoice },
-              },
-            },
-          },
+        const { base64Audio } = await synthesizeSpeechSegment({
+          ttsAi,
+          speechText,
+          stylePrompt,
+          baseVoice,
         });
-
-        const base64Audio =
-          ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-
-        if (!base64Audio) {
-          throw new Error('Model TTS tidak mengembalikan data audio.');
-        }
 
         outputSegments.push({
           type: 'speech',
@@ -299,8 +381,8 @@ async function startServer() {
         segments: outputSegments,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gagal menghasilkan audio TTS.';
-      res.status(500).json({ error: message });
+      const mapped = parseUpstreamGeminiError(err, 'Gagal menghasilkan audio TTS.');
+      res.status(mapped.status).json({ error: mapped.message });
     }
   });
 
@@ -370,8 +452,8 @@ async function startServer() {
       blueprint.durationSec = Math.max(0.8, Math.min(12, Number(durationSec) || blueprint.durationSec || 3));
       res.json({ blueprint });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gagal merencanakan efek suara.';
-      res.status(500).json({ error: message });
+      const mapped = parseUpstreamGeminiError(err, 'Gagal merencanakan efek suara.');
+      res.status(mapped.status).json({ error: mapped.message });
     }
   });
 
@@ -443,8 +525,8 @@ async function startServer() {
         },
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gagal menyusun musik latar.';
-      res.status(500).json({ error: message });
+      const mapped = parseUpstreamGeminiError(err, 'Gagal menyusun musik latar.');
+      res.status(mapped.status).json({ error: mapped.message });
     }
   });
 
@@ -536,9 +618,22 @@ async function startServer() {
         cues,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gagal mentranskripsi audio.';
-      res.status(500).json({ error: message });
+      const mapped = parseUpstreamGeminiError(err, 'Gagal mentranskripsi audio.');
+      res.status(mapped.status).json({ error: mapped.message });
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      const mapped = parseUpstreamGeminiError(err, 'Kesalahan internal server API.');
+      res.status(mapped.status).json({ error: mapped.message });
+      return;
+    }
+    next(err);
   });
 
   const httpServer = http.createServer(app);

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { SAMPLE_REFERENCE_AUDIO_URL } from '../data/defaultData';
 import { SubtitleCue } from '../types/studio';
+import { postJson } from '../utils/apiClient';
 import { generateSrt, generateVtt, msToSrtTime } from '../utils/srt';
 import { AudioPlayerBar } from './AudioPlayerBar';
 
@@ -83,19 +84,18 @@ export const TranscribeSrtWorkspace: React.FC<TranscribeSrtWorkspaceProps> = ({
         }
       }
 
-      const response = await fetch('/api/stt/transcribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postJson<{
+        transcript: string;
+        cues: SubtitleCue[];
+      }>(
+        '/api/stt/transcribe',
+        {
           useSampleAsset: isSample,
           audioBase64,
           mimeType,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal mentranskripsi audio.');
-      }
+        },
+        'Gagal mentranskripsi audio.',
+      );
 
       setTranscript(data.transcript || '');
       onChangeCues(data.cues || []);

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { SFX_TAG_LIST } from '../data/audioTags';
 import { BgmTrack, SfxBlueprint, SfxItem } from '../types/studio';
+import { postJson } from '../utils/apiClient';
 import {
   mapTagToSfxBlueprint,
   mixMasterTracks,
@@ -95,13 +96,11 @@ export const SfxMixerWorkspace: React.FC<SfxMixerWorkspaceProps> = ({
           durationSec: sfxDuration,
         };
       } else {
-        const res = await fetch('/api/sfx/plan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: promptToUse, durationSec: sfxDuration }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Gagal merancang efek suara.');
+        const data = await postJson<{ blueprint: SfxBlueprint }>(
+          '/api/sfx/plan',
+          { prompt: promptToUse, durationSec: sfxDuration },
+          'Gagal merancang efek suara.',
+        );
         blueprint = data.blueprint;
       }
 
@@ -129,17 +128,17 @@ export const SfxMixerWorkspace: React.FC<SfxMixerWorkspaceProps> = ({
     setIsComposingBgm(true);
 
     try {
-      const res = await fetch('/api/bgm/compose', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postJson<{
+        composition: Parameters<typeof synthesizeBgmToWav>[0] & { title?: string };
+      }>(
+        '/api/bgm/compose',
+        {
           prompt: bgmPrompt,
           bpm: bgmBpm,
           durationSec: bgmDuration,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyusun musik latar.');
+        },
+        'Gagal menyusun musik latar.',
+      );
 
       const rendered = await synthesizeBgmToWav(data.composition);
       const track: BgmTrack = {

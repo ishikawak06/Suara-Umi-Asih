@@ -11,6 +11,7 @@ import {
   synthesizeSfxToWav,
   uint8ToBase64,
 } from './audioSynth';
+import { postJson } from './apiClient';
 import { concatenateWavBuffers, createSilencePcm, createWavHeader } from './wavTools';
 
 interface ServerTtsSegment {
@@ -19,6 +20,12 @@ interface ServerTtsSegment {
   hasEcho?: boolean;
   durationMs?: number;
   sfxTag?: string;
+}
+
+interface TtsGenerateResponse {
+  processedText: string;
+  detectedLanguage: LanguageMode;
+  segments: ServerTtsSegment[];
 }
 
 function dataUrlToUint8(dataUrl: string): Uint8Array {
@@ -43,18 +50,13 @@ export async function generateSpeechTimeline(params: {
   processedText: string;
   detectedLanguage: LanguageMode;
 }> {
-  const response = await fetch('/api/tts/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
+  const data = await postJson<TtsGenerateResponse>(
+    '/api/tts/generate',
+    params,
+    'Gagal menghasilkan suara.',
+  );
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'Gagal menghasilkan suara.');
-  }
-
-  const segments = (data.segments || []) as ServerTtsSegment[];
+  const segments = data.segments || [];
   const wavChunks: Uint8Array[] = [];
 
   for (const seg of segments) {

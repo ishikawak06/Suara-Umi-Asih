@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { SAMPLE_REFERENCE_AUDIO_URL } from '../data/defaultData';
 import { VoiceProfile } from '../types/studio';
+import { postJson } from '../utils/apiClient';
 import { AudioPlayerBar } from './AudioPlayerBar';
 
 interface VoiceCloneWorkspaceProps {
@@ -124,20 +125,24 @@ export const VoiceCloneWorkspace: React.FC<VoiceCloneWorkspaceProps> = ({
 
     try {
       const dataUrl = await fileToBase64(uploadedBlob);
-      const response = await fetch('/api/voice/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postJson<{
+        gender: VoiceProfile['gender'];
+        baseVoiceName: VoiceProfile['baseVoiceName'];
+        languages: string[];
+        pitchDescriptor: string;
+        paceDescriptor: string;
+        acousticSummary: string;
+        stylePrompt: string;
+        referenceTranscript: string;
+      }>(
+        '/api/voice/analyze',
+        {
           audioBase64: dataUrl,
           mimeType: uploadedBlob.type || 'audio/mp3',
           customName: newVoiceName.trim(),
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal menganalisis sampel suara.');
-      }
+        },
+        'Gagal menganalisis sampel suara.',
+      );
 
       const cloned: VoiceProfile = {
         id: `voice-clone-${Date.now()}`,
@@ -174,18 +179,23 @@ export const VoiceCloneWorkspace: React.FC<VoiceCloneWorkspaceProps> = ({
     setIsReanalyzingBase(true);
     setErrorMsg(null);
     try {
-      const response = await fetch('/api/voice/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postJson<{
+        gender: VoiceProfile['gender'];
+        baseVoiceName: VoiceProfile['baseVoiceName'];
+        languages: string[];
+        pitchDescriptor: string;
+        paceDescriptor: string;
+        acousticSummary: string;
+        stylePrompt: string;
+        referenceTranscript: string;
+      }>(
+        '/api/voice/analyze',
+        {
           useSampleAsset: true,
           customName: primaryVoice.name,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal menganalisis ulang suara referensi.');
-      }
+        },
+        'Gagal menganalisis ulang suara referensi.',
+      );
       onUpdateVoice({
         ...primaryVoice,
         baseVoiceName: data.baseVoiceName,
