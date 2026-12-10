@@ -1,0 +1,6 @@
+{
+  "name": "SuaraCraft Studio",
+  "description": "Studio produksi suara & Text-to-Speech bilingual (Indonesia & Inggris) dengan kloning suara akurat, kontrol emosi audio tags, kamus pelafalan, efek suara, mixer BGM, dan transkripsi subtitle SRT.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
